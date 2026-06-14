@@ -67,6 +67,15 @@ class LogisticsAgentState(TypedDict):
     route_recommendation: Optional[Dict[str, Any]]
 
 
+class ExplainabilityAgentState(TypedDict):
+    """
+    State representing the data flow in the Explainability Agent graph.
+    """
+    request: Dict[str, Any]
+    severity_metrics: Optional[Dict[str, Any]]
+    explanation_output: Optional[Dict[str, Any]]
+
+
 class CommandAgentState(TypedDict):
     """
     State representing the data flow in the unified Command Agent workflow graph.
@@ -82,6 +91,7 @@ class CommandAgentState(TypedDict):
     medical_output: Optional[Dict[str, Any]]
     shelter_output: Optional[Dict[str, Any]]
     logistics_output: Optional[Dict[str, Any]]
+    explainability_output: Optional[Dict[str, Any]]
     
     # Unified final response
     final_response: Optional[Dict[str, Any]]

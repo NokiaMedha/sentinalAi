@@ -49,6 +49,7 @@ def main():
         assert isinstance(result["shelter_recommendation"], dict), "'shelter_recommendation' must be a dict"
         assert isinstance(result["safe_route"], dict), "'safe_route' must be a dict"
         assert isinstance(result["action_plan"], str), "'action_plan' must be a string"
+        assert isinstance(result["explanation"], str), "'explanation' must be a string"
         
         # Output specific sub-fields checking
         med_rec = result["medical_recommendation"]

@@ -13,6 +13,8 @@ from agents.rescue_agent import run_rescue_agent
 from agents.medical_agent import run_medical_agent
 from agents.shelter_agent import run_shelter_agent, load_shelters
 from agents.logistics_agent import run_logistics_agent, is_inside_polygon, load_json_file
+from agents.scoring_engine import calculate_risk_score_from_request
+from agents.explainability_agent import run_explainability_agent
 
 # Ensure API Key configuration checks
 api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
@@ -40,6 +42,9 @@ class UnifiedResponse(BaseModel):
     action_plan: str = Field(
         description="A cohesive, step-by-step dispatch action plan instructing first responders and coordinate teams."
     )
+    explanation: str = Field(
+        description="A concise human-readable explanation for why the request was prioritized and what response timeline is recommended."
+    )
 
 # Prompt setup for the LLM consolidator
 system_prompt = """You are the Command Agent, the primary orchestrator of SentinelAI's automated disaster response system.
@@ -57,7 +62,7 @@ Consolidate all this information into a single structured response. Your Action 
 
 prompt = ChatPromptTemplate.from_messages([
     ("system", system_prompt),
-    ("user", "Emergency Request:\n{request}\n\nSeverity Priority:\n{severity_priority}\n\nMedical Recommendation:\n{medical_recommendation}\n\nShelter Recommendation:\n{shelter_recommendation}\n\nSafe Route:\n{safe_route}")
+    ("user", "Emergency Request:\n{request}\n\nSeverity Priority:\n{severity_priority}\n\nMedical Recommendation:\n{medical_recommendation}\n\nShelter Recommendation:\n{shelter_recommendation}\n\nSafe Route:\n{safe_route}\n\nExplanation:\n{explanation}")
 ])
 
 def calculate_severity_score(request_data: dict, flood_zones: list) -> dict:
@@ -145,11 +150,17 @@ def scoring_node(state: CommandAgentState) -> CommandAgentState:
     req = state["request"]
     flood_zones = load_json_file(FLOOD_ZONES_JSON_PATH)
     
-    metrics = calculate_severity_score(req, flood_zones)
+    # Base emergency risk score from the disaster scoring engine.
+    emergency_risk = calculate_risk_score_from_request(req)
+    
+    # Flood-zone informed severity score continues to provide context for priority mapping.
+    severity_metrics = calculate_severity_score(req, flood_zones)
+    severity_metrics["emergency_risk_score"] = emergency_risk["score"]
+    severity_metrics["risk_breakdown"] = emergency_risk["breakdown"]
     
     return {
         "request": req,
-        "severity_metrics": metrics,
+        "severity_metrics": severity_metrics,
         "rescue_output": None,
         "medical_output": None,
         "shelter_output": None,
@@ -228,6 +239,17 @@ def logistics_node(state: CommandAgentState) -> CommandAgentState:
         "logistics_output": log_res
     }
 
+
+def explainability_node(state: CommandAgentState) -> CommandAgentState:
+    """Node executing the Explainability Agent."""
+    req = state["request"]
+    metrics = state["severity_metrics"] or {}
+    explanation_res = run_explainability_agent(req, metrics)
+    return {
+        "explainability_output": explanation_res
+    }
+
+
 def build_fallback_action_plan(state: CommandAgentState) -> str:
     """Helper to generate a clean structured fallback plan text."""
     prio = state["severity_metrics"]["priority_level"]
@@ -258,6 +280,7 @@ def consolidate_node(state: CommandAgentState) -> CommandAgentState:
     med = state["medical_output"] or {}
     sh = state["shelter_output"] or {}
     log = state["logistics_output"] or {}
+    explain = state["explainability_output"] or {}
     
     fallback_plan = build_fallback_action_plan(state)
     
@@ -266,7 +289,8 @@ def consolidate_node(state: CommandAgentState) -> CommandAgentState:
         "medical_recommendation": med,
         "shelter_recommendation": sh,
         "safe_route": log,
-        "action_plan": fallback_plan
+        "action_plan": fallback_plan,
+        "explanation": explain.get("explanation", "No explanation available.")
     }
     
     # Try using Gemini LLM to construct a cohesive Action Plan
@@ -284,7 +308,8 @@ def consolidate_node(state: CommandAgentState) -> CommandAgentState:
                 "severity_priority": prio,
                 "medical_recommendation": json.dumps(med, indent=2),
                 "shelter_recommendation": json.dumps(sh, indent=2),
-                "safe_route": json.dumps(log, indent=2)
+                "safe_route": json.dumps(log, indent=2),
+                "explanation": explain.get("explanation", "No explanation available.")
             })
             
             final_res = {
@@ -292,7 +317,8 @@ def consolidate_node(state: CommandAgentState) -> CommandAgentState:
                 "medical_recommendation": response.medical_recommendation,
                 "shelter_recommendation": response.shelter_recommendation,
                 "safe_route": response.safe_route,
-                "action_plan": response.action_plan
+                "action_plan": response.action_plan,
+                "explanation": response.explanation
             }
         except Exception:
             pass  # Fall back to structured response already defined
@@ -308,6 +334,7 @@ builder.add_node("rescue", rescue_node)
 builder.add_node("medical", medical_node)
 builder.add_node("shelter", shelter_node)
 builder.add_node("logistics", logistics_node)
+builder.add_node("explainability", explainability_node)
 builder.add_node("consolidate", consolidate_node)
 
 builder.add_edge(START, "scoring")
@@ -315,7 +342,8 @@ builder.add_edge("scoring", "rescue")
 builder.add_edge("rescue", "medical")
 builder.add_edge("medical", "shelter")
 builder.add_edge("shelter", "logistics")
-builder.add_edge("logistics", "consolidate")
+builder.add_edge("logistics", "explainability")
+builder.add_edge("explainability", "consolidate")
 builder.add_edge("consolidate", END)
 
 # Compile graph
@@ -332,7 +360,24 @@ def run_command_agent(request_data: dict) -> dict:
         "medical_output": None,
         "shelter_output": None,
         "logistics_output": None,
+        "explainability_output": None,
         "final_response": None
     }
     result = command_agent_graph.invoke(initial_state)
     return result.get("final_response")
+
+DEMO_FLOW = [
+    "Emergency appears",
+    "Risk score generated",
+    "Agents activated",
+    "Hospital selected",
+    "Shelter selected",
+    "Route generated",
+    "Command Agent creates action plan",
+    "Explainability panel shows reasoning"
+]
+
+
+def get_demo_flow() -> list[str]:
+    """Return the final demo flow used by the SentinelAI Command Agent."""
+    return DEMO_FLOW
