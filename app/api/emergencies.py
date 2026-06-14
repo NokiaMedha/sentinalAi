@@ -51,3 +51,30 @@ def analyze_emergency():
             "message": str(e)
         }), 500
 
+
+@emergencies_bp.route('/command', methods=['POST'])
+def command_emergency():
+    """
+    Run the unified Command Agent workflow (sequential orchestration with deterministic scoring).
+    
+    Expects:
+    JSON request body containing emergency details.
+    
+    Returns:
+    JSON response containing the consolidated Command Agent response.
+    """
+    data = request.get_json()
+    if not data:
+        return jsonify({"error": "No request data provided"}), 400
+        
+    try:
+        from agents.command_agent import run_command_agent
+        result = run_command_agent(data)
+        return jsonify(result), 200
+    except Exception as e:
+        return jsonify({
+            "error": "Command execution failed",
+            "message": str(e)
+        }), 500
+
+
